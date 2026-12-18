@@ -2,7 +2,7 @@
 
 **Fast, cross-platform desktop computer-use agent with streaming line-DSL, 4 FPS visual-settle perception, and Human-First safety guardrails.**
 
-> **swoop** is a frontier exploration project of [FSQ](https://github.com/microsoft/FSQ), exploring ultra-fast streaming desktop computer use and human-in-the-loop control.
+> **swoop** is a frontier exploration project from **FSQ-Lab** ([FSQ](https://github.com/microsoft/FSQ)), exploring ultra-fast streaming desktop computer use and human-in-the-loop control.
 
 **English** | [简体中文](./README.zh-CN.md)
 
@@ -120,6 +120,14 @@ Useful flags: `--provider`, `--model`, `--base-url`, `--max-turns`, `--fps`, `--
 - [ ] **Higher-accuracy voice recognition** — Improve speech-to-text accuracy, noise robustness, and streaming low-latency voice transcription.
 - [ ] **Richer human-in-the-loop interaction** — Smoother live steering, clearer visual feedback, and more intuitive multi-turn collaboration.
 - [ ] **Deterministic trajectory export** — Export verified agent runs into replayable, zero-LLM automation scripts.
+
+---
+
+## About FSQ-Lab
+
+**FSQ-Lab** is the frontier exploration lab behind [FSQ](https://github.com/microsoft/FSQ), incubating experimental projects and next-generation prototypes.
+
+Our mission is simple: **build the best AI testing tools and establish the best engineering practices for AI Computer / Browser / App Use.**
 
 ---
 

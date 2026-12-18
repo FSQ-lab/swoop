@@ -2,7 +2,7 @@
 
 **高速跨平台桌面 Computer Use Agent：流式 Line-DSL 边生成边执行、4 FPS 视觉稳态感知、人类优先安全护栏。**
 
-> **swoop** 是 [FSQ](https://github.com/microsoft/FSQ) 的前沿探索项目，面向超高速实时流式桌面 Computer Use 与人机协作控屏交互。
+> **swoop** 是 **FSQ-Lab**（[FSQ](https://github.com/microsoft/FSQ) 前沿探索实验室）的探索项目，面向超高速实时流式桌面 Computer Use 与人机协作控屏交互。
 
 [English](./README.md) | **简体中文**
 
@@ -120,6 +120,14 @@ swoop --once "Open Calculator and compute 42 * 17" --log timings.jsonl
 - [ ] **更高精度的语音识别** — 提升语音输入识别准确率、抗噪能力与低延迟流式转写体验。
 - [ ] **更自然的用户交互体验** — 优化中途干预纠偏、实时视觉反馈与多轮人机协作流程。
 - [ ] **确定性轨迹导出** — 将已跑通的 Agent 探索轨迹一键沉淀为可复现的零 LLM 自动化脚本。
+
+---
+
+## 关于 FSQ-Lab
+
+**FSQ-Lab** 汇聚了 [FSQ](https://github.com/microsoft/FSQ) 的前沿探索类项目，专注于孵化下一代实验性原型与工程突破。
+
+我们的目标很纯粹：**打造最好的 AI 测试工具，沉淀 AI Computer / Browser / App Use 领域最好的技术实践。**
 
 ---
 
