@@ -114,6 +114,11 @@ Useful flags: `--provider`, `--model`, `--base-url`, `--max-turns`, `--fps`, `--
 - [x] **Global mouse-takeover interrupt** — Detects physical mouse movement and global `Esc × 2` (`CGEventTap` on macOS / `WH_MOUSE_LL` + `WH_KEYBOARD_LL` on Windows) to yield control in milliseconds.
 - [x] **Transparent screen overlay** — Non-blocking click-through HUD showing active screen border, target click reticles, and live action captions (`pip install 'swoop[macos-overlay]'` on macOS; zero extra deps on Windows).
 - [x] **Push-to-talk voice input** — Optional microphone recording + Whisper transcription (`pip install 'swoop[voice]'`, `Ctrl+T` / `/voice`).
+- [ ] **TUI polish & Herdr / Orca integration** — Refine TUI responsiveness and ergonomics, and integrate natively with multi-agent terminal orchestrators like **Herdr** and **Orca**.
+- [ ] **~35% faster end-to-end execution** — Further optimize the 6-clock pipeline (observation, streaming inference, action dispatch, and settle) for another ~35% speedup.
+- [ ] **Non-intrusive background execution** — Minimize reliance on the active foreground UI session and execute desktop tasks without hijacking the user's physical mouse and keyboard.
+- [ ] **Higher-accuracy voice recognition** — Improve speech-to-text accuracy, noise robustness, and streaming low-latency voice transcription.
+- [ ] **Richer human-in-the-loop interaction** — Smoother live steering, clearer visual feedback, and more intuitive multi-turn collaboration.
 - [ ] **Deterministic trajectory export** — Export verified agent runs into replayable, zero-LLM automation scripts.
 
 ---

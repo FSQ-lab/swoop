@@ -114,6 +114,11 @@ swoop --once "Open Calculator and compute 42 * 17" --log timings.jsonl
 - [x] **全局物理鼠标抢控中断** — 系统级监听物理鼠标移动与全局 `Esc × 2`（macOS `CGEventTap` / Windows `WH_MOUSE_LL` + `WH_KEYBOARD_LL`），毫秒级交回控制权。
 - [x] **透明屏幕 Overlay** — 非阻塞点击穿透 HUD 浮层，实时标注屏幕边界状态、点击靶点准星与动作字幕（Windows 零额外依赖；macOS 可选 `pip install 'swoop[macos-overlay]'`）。
 - [x] **语音输入（Push-to-Talk）** — 可选麦克风录音 + Whisper 转写（`pip install 'swoop[voice]'`，`Ctrl+T` / `/voice`）。
+- [ ] **TUI 体验优化与 Herdr / Orca 集成** — 持续打磨 TUI 交互与性能，并支持无缝接入 **Herdr**、**Orca** 等多 Agent 终端编排工具。
+- [ ] **执行速度再提升 ~35%** — 持续压榨 6 时钟全链路（抓帧观测、流式推理、动作派发与稳态检测），目标将端到端执行速度再提高约 35%。
+- [ ] **非侵入式后台执行** — 尽可能不依赖前台活跃 UI Session，执行操作时不抢占用户的物理鼠标与键盘。
+- [ ] **更高精度的语音识别** — 提升语音输入识别准确率、抗噪能力与低延迟流式转写体验。
+- [ ] **更自然的用户交互体验** — 优化中途干预纠偏、实时视觉反馈与多轮人机协作流程。
 - [ ] **确定性轨迹导出** — 将已跑通的 Agent 探索轨迹一键沉淀为可复现的零 LLM 自动化脚本。
 
 ---
