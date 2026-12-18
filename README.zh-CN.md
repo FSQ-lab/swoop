@@ -28,6 +28,13 @@
 
 [▶ 观看完整 1080p 高清原片 MP4（1× 原速，1 分 15 秒）](https://github.com/FSQ-lab/swoop/releases/download/v0.1.0/swoop_demo_annotated.mp4)
 
+### 原生主屏 TUI 与多 Agent 编排联动（Herdr / Orca）
+
+| 编排器 | 实录预览 | 高清 MP4 |
+|---|---|---|
+| **Herdr（`hc`，原生 OSC 7501 状态机）** | ![Herdr 联动演示](docs/demo-herdr.gif) | [▶ demo-herdr.mp4](https://github.com/FSQ-lab/swoop/releases/download/v0.2.0/demo-herdr.mp4) |
+| **Orca（`orca terminal` 工作区联动）** | ![Orca 联动演示](docs/demo-orca.gif) | [▶ demo-orca.mp4](https://github.com/FSQ-lab/swoop/releases/download/v0.2.0/demo-orca.mp4) |
+
 ---
 
 > **由 FSQ-Lab 出品** — `swoop` 是 **FSQ-Lab** 的前沿探索项目。FSQ-Lab 专注于打造最好的 AI 测试工具，沉淀 AI Computer / Browser / App Use 领域最好的技术实践。

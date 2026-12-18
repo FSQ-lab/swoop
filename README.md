@@ -28,6 +28,13 @@
 
 [▶ Watch Full 1080p MP4 (1× Real-Time, 1:15)](https://github.com/FSQ-lab/swoop/releases/download/v0.1.0/swoop_demo_annotated.mp4)
 
+### Primary-Screen TUI & Orchestrator Integration (Herdr / Orca)
+
+| Orchestrator | Demo Preview | Full HD MP4 |
+|---|---|---|
+| **Herdr (`hc`, native OSC 7501)** | ![Herdr Integration Demo](docs/demo-herdr.gif) | [▶ demo-herdr.mp4](https://github.com/FSQ-lab/swoop/releases/download/v0.2.0/demo-herdr.mp4) |
+| **Orca (`orca terminal`)** | ![Orca Integration Demo](docs/demo-orca.gif) | [▶ demo-orca.mp4](https://github.com/FSQ-lab/swoop/releases/download/v0.2.0/demo-orca.mp4) |
+
 ---
 
 > **Built by FSQ-Lab** — `swoop` is a frontier exploration project from **FSQ-Lab**, dedicated to building the best AI testing tools and the best engineering practices for AI Computer / Browser / App Use.
