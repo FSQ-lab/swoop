@@ -12,6 +12,10 @@
 
 ---
 
+> **为什么做 Swoop？** 受 OpenAI Skydive 实时桌面操控方向启发，`swoop` 是一个开源（MIT）、模型无关的跨平台桌面 Agent 原型（支持 Copilot / OpenAI / Gemini / 本地 Ollama & vLLM），实测 **~3 秒首动作（TTFA）**、**1× 原速无加速执行**，并内置**毫秒级物理鼠标接管与高危操作二次确认**。
+>
+> 如需生产级跨平台 UI 测试与 CI 零 LLM 确定性回放，欢迎关注 **[microsoft/FSQ](https://github.com/microsoft/FSQ)**。
+
 ## 实录演示（Demo）
 
 > **1× 真实原速左右分屏实录（零加速）** — 左侧：Swoop 极简 TUI 与 Turn Timeline · 右侧：Windows 真实桌面（Microsoft Edge）

@@ -12,6 +12,10 @@
 
 ---
 
+> **Why Swoop?** Inspired by the real-time desktop computer-use direction popularized by OpenAI Skydive, `swoop` is an open-source (MIT), model-agnostic prototype (Copilot / OpenAI / Gemini / local Ollama & vLLM) with **~3s TTFA**, **1× real-time execution**, and **millisecond physical mouse-takeover safety**.
+>
+> Looking for production cross-platform testing & zero-LLM deterministic replay? See **[microsoft/FSQ](https://github.com/microsoft/FSQ)**.
+
 ## Demo
 
 > **1× Real-Time Side-by-Side Split-Screen Demo (No Speed-Up)** — Left: Swoop TUI & Turn Timeline · Right: Live Windows Desktop (Microsoft Edge)
