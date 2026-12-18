@@ -361,14 +361,11 @@ def test_swoop_app_mounts_cleanly() -> None:
     fake_model = FakeModel(turns=[["done ok\n"]])
 
     async def _run() -> None:
-        app = SwoopApp(driver=fake_driver, model=fake_model)
-        async with app.run_test() as pilot:
-            await pilot.pause()
+        app = SwoopApp(driver=fake_driver, model=fake_model, headless=True)
+        async with app.lifecycle():
             assert app._desktop_driver is fake_driver
-            assert app._driver is not fake_driver
             assert app._model_client is fake_model
             assert app._agent is not None
-
     asyncio.run(_run())
 
 
@@ -1096,3 +1093,34 @@ async def test_delayed_interrupt_callback_from_run1_does_not_stop_run2() -> None
     assert run2_started.is_set()
     assert res2 == "run2 done"
     assert forwarded == []
+
+
+@pytest.mark.asyncio
+async def test_live_steer_injects_into_next_turn() -> None:
+    """DesktopAgent.steer() injects live user guidance into the next turn's prompt messages."""
+    seen_messages: list[list[str]] = []
+
+    class SteerCapturingModel(FakeModel):
+        async def stream(self, messages: list[Any]):  # type: ignore[override]
+            seen_messages.append([m.text for m in messages])
+            async for chunk in super().stream(messages):
+                yield chunk
+
+    driver = FakeDriver()
+    model = SteerCapturingModel(
+        turns=[
+            ["click #1\n"],
+            ['done "used steered target"\n'],
+        ]
+    )
+    agent = DesktopAgent(driver, model, max_turns=4)
+
+    def _steer_after_turn1(_cmd: Command) -> None:
+        assert agent.steer("Actually switch to Light mode instead") is True
+
+    driver._on_execute = _steer_after_turn1
+    res = await agent.run("Change theme")
+    assert res == "used steered target"
+    assert len(seen_messages) == 2
+    assert not any("Light mode" in t for t in seen_messages[0])
+    assert any("Live user steering updates" in t and "Light mode" in t for t in seen_messages[1])

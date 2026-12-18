@@ -33,7 +33,8 @@ dependencies = [
     "cua-driver>=0.73.0",
     "httpx>=0.27.0",
     "Pillow>=10.0.0",
-    "textual>=0.80.0",
+    "prompt-toolkit>=3.0.48",
+    "rich>=13.7.0",
     "websockets>=13.0",
 ]
 

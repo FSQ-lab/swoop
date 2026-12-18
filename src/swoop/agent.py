@@ -312,6 +312,7 @@ class DesktopAgent:
         self._stop_lock = threading.Lock()
         self._run_id = 0
         self._stop_reason: str | None = None
+        self._steer_queue: list[str] = []
 
     def reset_session(self) -> None:
         """Clear accumulated multi-turn conversation history."""
@@ -321,6 +322,24 @@ class DesktopAgent:
     def session_step_count(self) -> int:
         """Return the number of recorded session steps."""
         return len(self._session_steps)
+
+    def steer(self, guidance: str) -> bool:
+        """Queue mid-run user steering guidance to be injected on the next turn (thread-safe)."""
+        text = guidance.strip()
+        if not text:
+            return False
+        with self._stop_lock:
+            self._steer_queue.append(text)
+        self._emit("status", f"Steer queued: {text}", steer=text)
+        return True
+
+    def _drain_steers(self) -> list[str]:
+        with self._stop_lock:
+            if not self._steer_queue:
+                return []
+            items = list(self._steer_queue)
+            self._steer_queue.clear()
+            return items
 
     async def _capture_driver_frame(self) -> ScreenFrame:
         capture_fn = getattr(self.driver, "capture_frame", None)
@@ -438,6 +457,7 @@ class DesktopAgent:
         *,
         no_change_streak: int,
         wait_only_streak: int,
+        user_steers: list[str] | None = None,
     ) -> list[ModelMessage]:
         is_macos = sys.platform == "darwin"
         shortcut_rule = (
@@ -507,6 +527,15 @@ class DesktopAgent:
                 )
             )
 
+        if user_steers:
+            steer_lines = "\n".join(f"- {s}" for s in user_steers)
+            messages.append(
+                ModelMessage(
+                    role="user",
+                    text=f"Live user steering updates (prioritize these over earlier plan):\n{steer_lines}",
+                )
+            )
+
         obs_lines = [f"Turn {turn} observation (frame_diff={frame_diff:.4f})."]
         if no_change_streak >= _STUCK_STREAK_LIMIT:
             obs_lines.append(
@@ -538,6 +567,7 @@ class DesktopAgent:
             my_run_id = self._run_id
             self._stop_event.clear()
             self._stop_reason = None
+            self._steer_queue.clear()
             self._run_loop = asyncio.get_running_loop()
             self._async_stop_event = asyncio.Event()
         self._emit("status", f"Starting task: {task}", task=task, model=self.model.model_name)
@@ -545,6 +575,7 @@ class DesktopAgent:
         prev_jpeg: bytes | None = None
         prev_thumb: bytes | None = None
         history: list[_TurnRecord] = []
+        active_steers: list[str] = []
         no_change_streak = 0
         wait_only_streak = 0
         last_turn_mutated = False
@@ -644,7 +675,10 @@ class DesktopAgent:
                     run_result = self._handle_early_stop(turn)
                     run_interrupted = True
                     return run_result
-                # 2. Build sliding-window prompt
+                # 2. Build sliding-window prompt (incorporating any live user steers)
+                new_steers = self._drain_steers()
+                if new_steers:
+                    active_steers.extend(new_steers)
                 messages = self._build_messages(
                     task,
                     turn,
@@ -653,6 +687,7 @@ class DesktopAgent:
                     history,
                     no_change_streak=no_change_streak,
                     wait_only_streak=wait_only_streak,
+                    user_steers=active_steers or None,
                 )
 
                 # 3. Stream & dispatch commands immediately
