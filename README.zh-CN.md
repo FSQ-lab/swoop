@@ -74,6 +74,9 @@ swoop
 | `/help` | 查看命令与快捷键帮助 |
 | `Ctrl+B` | 展开 / 收起 6 时钟遥测与 AX 控件侧边栏 |
 | `Esc × 2` / `Ctrl+C` | 立即停止正在运行的 Agent |
+| `/overlay [on\|off]` | 开关屏幕透明点击穿透 HUD 浮层（边框、靶点准星与实时字幕） |
+| `/takeover [on\|off]` | 开关全局物理鼠标移动与全局 `Esc × 2` 抢控中断 |
+| `/voice` / `Ctrl+T` | 语音输入开关（需安装 `pip install 'swoop[voice]'`） |
 
 ### 4. 无头命令行模式（`--once` 与 `--smoke`）
 
@@ -106,9 +109,9 @@ swoop --once "Open Calculator and compute 42 * 17" --log timings.jsonl
 
 ## 路线图（Roadmap）
 
-- [ ] **全局物理鼠标抢控中断** — 监听系统级鼠标移动（macOS `CGEventTap` / Windows Hook），人一动鼠标毫秒级交回控制权。
-- [ ] **透明屏幕 Overlay** — 轻量非阻塞透明浮层，实时标注点击靶点、屏幕边界状态与动作字幕。
-- [ ] **按住说话语音输入（Push-to-Talk）** — 语音指令与桌面视频流协同输入。
+- [x] **全局物理鼠标抢控中断** — 系统级监听物理鼠标移动与全局 `Esc × 2`（macOS `CGEventTap` / Windows `WH_MOUSE_LL` + `WH_KEYBOARD_LL`），毫秒级交回控制权。
+- [x] **透明屏幕 Overlay** — 非阻塞点击穿透 HUD 浮层，实时标注屏幕边界状态、点击靶点准星与动作字幕（Windows 零额外依赖；macOS 可选 `pip install 'swoop[macos-overlay]'`）。
+- [x] **语音输入（Push-to-Talk）** — 可选麦克风录音 + Whisper 转写（`pip install 'swoop[voice]'`，`Ctrl+T` / `/voice`）。
 - [ ] **确定性轨迹导出** — 将已跑通的 Agent 探索轨迹一键沉淀为可复现的零 LLM 自动化脚本。
 
 ---

@@ -1125,3 +1125,278 @@ async def test_same_provider_login_clears_cli_base_url(
         await asyncio.sleep(0.05)
         assert calls[-1]["model"] == "gpt-5.4-mini"
         assert calls[-1]["base_url"] is None
+
+
+def test_cli_parser_overlay_and_takeover_flags() -> None:
+    parser = _build_parser()
+    default_args = parser.parse_args([])
+    assert default_args.no_overlay is False
+    assert default_args.no_takeover is False
+
+    disabled_args = parser.parse_args(["--no-overlay", "--no-takeover"])
+    assert disabled_args.no_overlay is True
+    assert disabled_args.no_takeover is True
+
+
+@pytest.mark.asyncio
+async def test_slash_overlay_and_takeover_commands(isolated_config: Path) -> None:
+    app = SwoopApp(
+        driver=FakeDriver(),
+        model=ScriptedModel([['done "ok"']]),
+        stream_mode=False,
+    )
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        assert app._overlay_enabled is True
+        assert app._takeover_enabled is True
+
+        await _submit_prompt(app, pilot, "/overlay off")
+        assert app._overlay_enabled is False
+        assert app._overlay.enabled is False
+        assert app._agent is not None and app._agent.overlay is app._overlay
+
+        await _submit_prompt(app, pilot, "/overlay on")
+        assert app._overlay_enabled is True
+        assert app._overlay.enabled is True
+
+        await _submit_prompt(app, pilot, "/overlay")
+        assert app._overlay_enabled is False
+
+        await _submit_prompt(app, pilot, "/takeover off")
+        assert app._takeover_enabled is False
+        assert app._agent is not None and app._agent.interrupt_monitor is app._interrupt_monitor
+
+        await _submit_prompt(app, pilot, "/takeover on")
+        assert app._takeover_enabled is True
+
+        await _submit_prompt(app, pilot, "/takeover")
+        assert app._takeover_enabled is False
+
+
+@pytest.mark.asyncio
+async def test_slash_voice_graceful_unavailable_hint(
+    isolated_config: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from swoop.voice import VoiceUnavailableError
+
+    def fake_import_sd() -> Any:
+        raise VoiceUnavailableError("missing sounddevice")
+
+    monkeypatch.setattr("swoop.ui._import_sounddevice", fake_import_sd)
+
+    app = SwoopApp(
+        driver=FakeDriver(),
+        model=ScriptedModel([['done "ok"']]),
+        stream_mode=False,
+    )
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        await _submit_prompt(app, pilot, "/voice")
+        await pilot.pause()
+        notes = [str(w.render()) for w in app.query(".system-note")]
+        assert any("pip install 'swoop[voice]'" in n for n in notes)
+
+
+@pytest.mark.asyncio
+async def test_unmount_stops_overlay_and_interrupt_monitor(isolated_config: Path) -> None:
+    stopped: list[str] = []
+    app = SwoopApp(
+        driver=FakeDriver(),
+        model=ScriptedModel([['done "ok"']]),
+        stream_mode=False,
+    )
+    orig_overlay_stop = app._overlay.stop
+    orig_monitor_stop = app._interrupt_monitor.stop
+
+    def track_overlay_stop() -> None:
+        stopped.append("overlay")
+        orig_overlay_stop()
+
+    def track_monitor_stop() -> None:
+        stopped.append("monitor")
+        orig_monitor_stop()
+
+    app._overlay.stop = track_overlay_stop  # type: ignore[method-assign]
+    app._interrupt_monitor.stop = track_monitor_stop  # type: ignore[method-assign]
+
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+
+    assert "overlay" in stopped
+    assert "monitor" in stopped
+
+
+@pytest.mark.asyncio
+async def test_global_interrupt_callback_is_nonblocking_and_run_scoped(
+    isolated_config: Path,
+) -> None:
+    import threading
+
+    app = SwoopApp(
+        driver=FakeDriver(),
+        model=ScriptedModel([['done "ok"']], delay_s=0.05),
+        stream_mode=False,
+    )
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        # Stale generation must be ignored
+        stale_gen = app._run_generation
+        app._run_generation += 1
+        app._apply_global_interrupt_ui(stale_gen)
+        assert app._stop_requested is False
+
+        # Calling _on_global_interrupt from a background OS-hook thread must return immediately
+        # without blocking on call_from_thread
+        done = threading.Event()
+
+        def hook_thread() -> None:
+            app._on_global_interrupt("mouse_takeover")
+            done.set()
+
+        t = threading.Thread(target=hook_thread, daemon=True)
+        t.start()
+        assert done.wait(timeout=1.0) is True
+        t.join(timeout=1.0)
+
+
+@pytest.mark.asyncio
+async def test_voice_transcription_runs_in_cancellable_task_and_cancels_on_unmount(
+    isolated_config: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    save_credential(ProviderCredential(provider="openai", api_key="sk-voice"))
+    started = asyncio.Event()
+    cancelled = False
+
+    class FakeRecorder:
+        def __init__(self) -> None:
+            self.is_recording = False
+
+        def start(self) -> None:
+            self.is_recording = True
+
+        def stop(self) -> bytes:
+            self.is_recording = False
+            return b"RIFFfakewav"
+
+    async def slow_transcribe(*_args: Any, **_kwargs: Any) -> str:
+        nonlocal cancelled
+        started.set()
+        try:
+            await asyncio.Event().wait()
+            return "never"
+        except asyncio.CancelledError:
+            cancelled = True
+            raise
+
+    monkeypatch.setattr("swoop.ui._import_sounddevice", lambda: object())
+    monkeypatch.setattr("swoop.ui.VoiceRecorder", FakeRecorder)
+    monkeypatch.setattr("swoop.ui.transcribe_audio", slow_transcribe)
+
+    app = SwoopApp(
+        driver=FakeDriver(),
+        model=ScriptedModel([['done "ok"']]),
+        stream_mode=False,
+    )
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        await _submit_prompt(app, pilot, "/voice")
+        assert app._voice_recorder is not None and app._voice_recorder.is_recording is True
+        # Stopping /voice must return immediately (non-blocking) while transcription runs in _voice_task
+        await _submit_prompt(app, pilot, "/voice")
+        await asyncio.wait_for(started.wait(), timeout=2.0)
+        assert app._voice_task is not None and not app._voice_task.done()
+        assert app._voice_transcribing is True
+
+    # Exiting run_test triggers on_unmount, cancelling the in-flight transcription task cleanly
+    assert cancelled is True
+
+
+@pytest.mark.asyncio
+async def test_slash_overlay_reports_unavailable_reason(
+    monkeypatch: pytest.MonkeyPatch,
+    isolated_config: Path,
+) -> None:
+    """Regression (Blocker 5): /overlay on shows install hint when overlay is unavailable."""
+    from swoop.overlay import MACOS_OVERLAY_INSTALL_HINT, ScreenOverlay
+
+    monkeypatch.setattr(
+        ScreenOverlay,
+        "unavailable_reason",
+        property(lambda self: MACOS_OVERLAY_INSTALL_HINT),
+    )
+    app = SwoopApp(
+        driver=FakeDriver(),
+        model=ScriptedModel([['done "ok"\n']]),
+        overlay_enabled=False,
+    )
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        await _submit_prompt(app, pilot, "/overlay on")
+        notes = [str(w.render()) for w in app.query(".system-note")]
+        assert any(
+            "Overlay unavailable:" in n and "swoop[macos-overlay]" in n for n in notes
+        )
+        assert not any("Screen overlay: ON" in n for n in notes)
+
+
+@pytest.mark.asyncio
+async def test_mount_surfaces_overlay_unavailable_reason_once(
+    monkeypatch: pytest.MonkeyPatch,
+    isolated_config: Path,
+) -> None:
+    """Regression (v3 Warning 1): default-enabled overlay surfaces install hint on mount when unavailable."""
+    from swoop.overlay import MACOS_OVERLAY_INSTALL_HINT, ScreenOverlay
+
+    monkeypatch.setattr(
+        ScreenOverlay,
+        "unavailable_reason",
+        property(lambda self: MACOS_OVERLAY_INSTALL_HINT),
+    )
+    app = SwoopApp(
+        driver=FakeDriver(),
+        model=ScriptedModel([['done "ok"\n']]),
+        overlay_enabled=True,
+    )
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        notes = [str(w.render()) for w in app.query(".system-note")]
+        matching = [
+            n for n in notes if "Overlay unavailable:" in n and "swoop[macos-overlay]" in n
+        ]
+        assert len(matching) == 1
+
+
+@pytest.mark.asyncio
+async def test_stale_expected_gen_global_interrupt_does_not_affect_run2(
+    isolated_config: Path,
+) -> None:
+    """Regression (v6 Blocker): delayed _on_global_interrupt(expected_gen=1) during run 2 must be ignored."""
+    import contextlib
+
+    app = SwoopApp(
+        driver=FakeDriver(),
+        model=ScriptedModel([['done "ok"\n']]),
+        stream_mode=False,
+    )
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        loop = asyncio.get_running_loop()
+        app._run_generation = 2
+        app._stop_requested = False
+        pending: asyncio.Future[bool] = loop.create_future()
+        app._pending_confirm = pending
+        dummy_run = asyncio.create_task(asyncio.sleep(10))
+        app._run_task = dummy_run
+        try:
+            app._on_global_interrupt("mouse_takeover", expected_gen=1)
+            await pilot.pause()
+            assert pending.done() is False
+            assert app._stop_requested is False
+            assert app._agent is not None
+            assert app._agent._stop_event.is_set() is False
+        finally:
+            app._pending_confirm = None
+            dummy_run.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await dummy_run
+            app._run_task = None

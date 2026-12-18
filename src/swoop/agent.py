@@ -14,6 +14,8 @@ from typing import Any, Literal
 
 from swoop.driver import DesktopDriver, compute_frame_diff
 from swoop.dsl import LineParser, format_action_reference
+from swoop.interrupt import GlobalInterruptMonitor
+from swoop.overlay import ScreenOverlay, overlay_for_command
 from swoop.model import ModelClient
 from swoop.stream import (
     DEFAULT_BIG_CHANGE_THRESHOLD,
@@ -40,6 +42,9 @@ _SETTLE_SECONDS = 0.08
 _MAX_WAIT_MS = 600.0
 _MAX_PROMPT_ELEMENTS = 80
 _MAX_PROMPT_WINDOWS = 12
+_SYNTHETIC_INPUT_VERBS: frozenset[str] = frozenset(
+    {"click", "double", "right_click", "hover", "drag", "scroll", "type", "press"}
+)
 
 _RISKY_KEYWORD_RE = re.compile(
     r"\b("
@@ -279,6 +284,8 @@ class DesktopAgent:
         big_change_threshold: float = DEFAULT_BIG_CHANGE_THRESHOLD,
         stream_include_elements: bool = True,
         continue_session: bool = False,
+        overlay: ScreenOverlay | None = None,
+        interrupt_monitor: GlobalInterruptMonitor | None = None,
     ) -> None:
         self.driver = driver
         self.model = model
@@ -300,6 +307,11 @@ class DesktopAgent:
         self._run_loop: asyncio.AbstractEventLoop | None = None
         self.continue_session = continue_session
         self._session_steps: list[_SessionStep] = []
+        self.overlay = overlay
+        self.interrupt_monitor = interrupt_monitor
+        self._stop_lock = threading.Lock()
+        self._run_id = 0
+        self._stop_reason: str | None = None
 
     def reset_session(self) -> None:
         """Clear accumulated multi-turn conversation history."""
@@ -353,14 +365,40 @@ class DesktopAgent:
                     pass
         except asyncio.CancelledError:
             pass
-    def stop(self) -> None:
-        """Request immediate cancellation of the active run (thread-safe)."""
-        self._stop_event.set()
-        loop = self._run_loop
-        async_ev = self._async_stop_event
+    def stop(self, reason: str | None = None, *, run_id: int | None = None) -> bool:
+        """Request immediate cancellation of the active run (thread-safe).
+
+        Returns False if scoped to a stale ``run_id``; True when applied.
+        """
+        with self._stop_lock:
+            if run_id is not None and run_id != self._run_id:
+                return False
+            if reason is not None and self._stop_reason is None:
+                self._stop_reason = reason
+            self._stop_event.set()
+            loop = self._run_loop
+            async_ev = self._async_stop_event
         if loop is not None and async_ev is not None:
             with contextlib.suppress(RuntimeError):
                 loop.call_soon_threadsafe(async_ev.set)
+        return True
+
+    def _stop_message(self) -> str:
+        if self._stop_reason == "mouse_takeover":
+            return "Paused by user (mouse takeover)"
+        if self._stop_reason == "global_esc":
+            return "Paused by user (global Esc x2)"
+        return "Stopped by user"
+
+    def _handle_early_stop(self, turn: int) -> str:
+        msg = self._stop_message()
+        if self.overlay is not None and self._stop_reason in ("mouse_takeover", "global_esc"):
+            self.overlay.show_caption(msg, tone="warn")
+        if self._stop_reason is not None:
+            self._emit("status", msg, turn=turn, reason=self._stop_reason)
+        else:
+            self._emit("status", msg, turn=turn)
+        return msg
 
     def _emit(
         self,
@@ -495,9 +533,13 @@ class DesktopAgent:
         return messages
 
     async def run(self, task: str) -> str:
-        self._stop_event.clear()
-        self._run_loop = asyncio.get_running_loop()
-        self._async_stop_event = asyncio.Event()
+        with self._stop_lock:
+            self._run_id += 1
+            my_run_id = self._run_id
+            self._stop_event.clear()
+            self._stop_reason = None
+            self._run_loop = asyncio.get_running_loop()
+            self._async_stop_event = asyncio.Event()
         self._emit("status", f"Starting task: {task}", task=task, model=self.model.model_name)
 
         prev_jpeg: bytes | None = None
@@ -514,8 +556,32 @@ class DesktopAgent:
         owns_ring = False
         started_ring = False
         push_task: asyncio.Task[None] | None = None
+        overlay = self.overlay
+        interrupt_monitor = self.interrupt_monitor
+        prev_interrupt_cb: Callable[[str], None] | None = None
+        run_active = threading.Event()
+        run_active.set()
 
         try:
+            if overlay is not None:
+                await asyncio.to_thread(overlay.start)
+                overlay.set_active(True)
+                overlay.show_caption(f"Task: {task}", tone="info")
+            if interrupt_monitor is not None:
+                prev_interrupt_cb = getattr(interrupt_monitor, "_on_interrupt", None)
+
+                def _on_monitor_interrupt(reason: str) -> None:
+                    if not run_active.is_set():
+                        return
+                    if not self.stop(reason=reason, run_id=my_run_id):
+                        return
+                    if callable(prev_interrupt_cb):
+                        prev_interrupt_cb(reason)
+
+                if hasattr(interrupt_monitor, "_on_interrupt"):
+                    interrupt_monitor._on_interrupt = _on_monitor_interrupt
+                interrupt_monitor.reset()
+                await asyncio.to_thread(interrupt_monitor.start)
             if self.stream_mode:
                 if self._external_ring is not None:
                     ring = self._external_ring
@@ -533,8 +599,7 @@ class DesktopAgent:
 
             for turn in range(1, self.max_turns + 1):
                 if self._stop_event.is_set():
-                    self._emit("status", "Stopped by user", turn=turn)
-                    run_result = "Stopped by user"
+                    run_result = self._handle_early_stop(turn)
                     run_interrupted = True
                     return run_result
 
@@ -576,8 +641,7 @@ class DesktopAgent:
                         no_change_streak = 0
 
                 if self._stop_event.is_set():
-                    self._emit("status", "Stopped by user", turn=turn)
-                    run_result = "Stopped by user"
+                    run_result = self._handle_early_stop(turn)
                     run_interrupted = True
                     return run_result
                 # 2. Build sliding-window prompt
@@ -638,6 +702,8 @@ class DesktopAgent:
                         turn_actions.append(done_label)
                         all_actions.append(done_label)
                         self._emit("done", done_text, turn=turn)
+                        if overlay is not None:
+                            overlay_for_command(overlay, cmd, snapshot)
                         return False
 
                     if (
@@ -684,6 +750,8 @@ class DesktopAgent:
                             reason=risk_reason,
                             raw=label,
                         )
+                        if overlay is not None:
+                            overlay.show_caption(f"Confirm: {cmd.raw}", tone="warn")
                         t_conf = time.perf_counter()
                         approved = await self.on_confirm(req)
                         exec_overhead_ms += (time.perf_counter() - t_conf) * 1000.0
@@ -698,6 +766,8 @@ class DesktopAgent:
                     turn_actions.append(label)
                     all_actions.append(label)
 
+                    if overlay is not None:
+                        overlay_for_command(overlay, cmd, snapshot)
                     t_exec = time.perf_counter()
                     if cmd.verb == "wait":
                         req_ms = float(cmd.args.get("ms", 500) or 500)
@@ -723,7 +793,13 @@ class DesktopAgent:
                             )
                             outcome = await self.driver.execute(capped_cmd, snapshot)
                     else:
-                        outcome = await self.driver.execute(cmd, snapshot)
+                        suppress_ctx = (
+                            interrupt_monitor.suppressed()
+                            if (interrupt_monitor is not None and cmd.verb in _SYNTHETIC_INPUT_VERBS)
+                            else contextlib.nullcontext()
+                        )
+                        with suppress_ctx:
+                            outcome = await self.driver.execute(cmd, snapshot)
                     wall_ms = (time.perf_counter() - t_exec) * 1000.0
                     exec_overhead_ms += wall_ms
 
@@ -890,8 +966,7 @@ class DesktopAgent:
                     run_interrupted = False
                     return done_text
                 if self._stop_event.is_set():
-                    self._emit("status", "Stopped by user", turn=turn)
-                    run_result = "Stopped by user"
+                    run_result = self._handle_early_stop(turn)
                     run_interrupted = True
                     return run_result
 
@@ -907,20 +982,38 @@ class DesktopAgent:
             run_interrupted = True
             return err_msg
         finally:
-            if self.continue_session:
-                self._session_steps.append(
-                    _SessionStep(
-                        task=task,
-                        actions=all_actions,
-                        result=run_result,
-                        interrupted=run_interrupted,
-                    )
-                )
-            self._async_stop_event = None
-            self._run_loop = None
-            if push_task is not None:
-                push_task.cancel()
-                with contextlib.suppress(asyncio.CancelledError):
-                    await push_task
-            if ring is not None and (owns_ring or started_ring):
-                await ring.stop()
+            run_active.clear()
+            try:
+                try:
+                    try:
+                        if self.continue_session:
+                            self._session_steps.append(
+                                _SessionStep(
+                                    task=task,
+                                    actions=all_actions,
+                                    result=run_result,
+                                    interrupted=run_interrupted,
+                                )
+                            )
+                        self._async_stop_event = None
+                        self._run_loop = None
+                        if push_task is not None:
+                            push_task.cancel()
+                            with contextlib.suppress(asyncio.CancelledError):
+                                await push_task
+                    finally:
+                        if ring is not None and (owns_ring or started_ring):
+                            await ring.stop()
+                finally:
+                    if interrupt_monitor is not None:
+                        with contextlib.suppress(Exception):
+                            await asyncio.to_thread(interrupt_monitor.stop)
+                        if prev_interrupt_cb is not None and hasattr(
+                            interrupt_monitor, "_on_interrupt"
+                        ):
+                            interrupt_monitor._on_interrupt = prev_interrupt_cb
+            finally:
+                if overlay is not None:
+                    with contextlib.suppress(Exception):
+                        await asyncio.to_thread(overlay.set_active, False)
+                        await asyncio.to_thread(overlay.clear)

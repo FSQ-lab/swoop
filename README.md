@@ -74,6 +74,9 @@ Inside the TUI, run `/login` to configure a provider (e.g., GitHub Copilot OAuth
 | `/help` | Show command and keybinding reference |
 | `Ctrl+B` | Toggle 6-clock telemetry & AX context sidebar |
 | `Esc × 2` / `Ctrl+C` | Stop running agent immediately |
+| `/overlay [on\|off]` | Toggle or set transparent click-through screen overlay HUD |
+| `/takeover [on\|off]` | Toggle or set global physical mouse / `Esc × 2` takeover interrupt |
+| `/voice` / `Ctrl+T` | Push-to-talk voice input (requires `pip install 'swoop[voice]'`) |
 
 ### 4. Headless CLI (`--once` & `--smoke`)
 
@@ -106,9 +109,9 @@ Useful flags: `--provider`, `--model`, `--base-url`, `--max-turns`, `--fps`, `--
 
 ## Roadmap
 
-- [ ] **Global mouse-takeover interrupt** — Detect physical mouse movement (`CGEventTap` / Windows hook) to yield control to the user in milliseconds.
-- [ ] **Transparent screen overlay** — Live non-blocking HUD showing target highlights, click reticles, and real-time action captions.
-- [ ] **Push-to-talk voice input** — Stream voice instructions directly alongside desktop video frames.
+- [x] **Global mouse-takeover interrupt** — Detects physical mouse movement and global `Esc × 2` (`CGEventTap` on macOS / `WH_MOUSE_LL` + `WH_KEYBOARD_LL` on Windows) to yield control in milliseconds.
+- [x] **Transparent screen overlay** — Non-blocking click-through HUD showing active screen border, target click reticles, and live action captions (`pip install 'swoop[macos-overlay]'` on macOS; zero extra deps on Windows).
+- [x] **Push-to-talk voice input** — Optional microphone recording + Whisper transcription (`pip install 'swoop[voice]'`, `Ctrl+T` / `/voice`).
 - [ ] **Deterministic trajectory export** — Export verified agent runs into replayable, zero-LLM automation scripts.
 
 ---

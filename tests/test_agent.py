@@ -829,3 +829,270 @@ async def test_gemini_live_model_multi_turn_preserves_current_task() -> None:
     assert "Previous conversation context:" in combined_text
     assert "Task: Second task" in combined_text
     await model.aclose()
+
+
+@pytest.mark.asyncio
+async def test_agent_executes_driver_inside_interrupt_monitor_suppressed() -> None:
+    from swoop.interrupt import GlobalInterruptMonitor, TakeoverDetector
+
+    detector = TakeoverDetector(suppress_grace_s=0.05)
+    monitor = GlobalInterruptMonitor(lambda _r: None, enabled=False, detector=detector)
+    suppressed_during_execute: list[bool] = []
+
+    def on_exec(_cmd: Command) -> None:
+        # Large mouse jump during driver.execute must be ignored because suppressed() is active
+        assert detector.on_mouse_move(0.0, 0.0) is None
+        assert detector.on_mouse_move(500.0, 500.0) is None
+        suppressed_during_execute.append(detector._suppress_depth > 0)
+
+    driver = FakeDriver(on_execute=on_exec)
+    model = FakeModel(turns=[["click #1\n"], ['done "clicked"\n']])
+    agent = DesktopAgent(driver, model, max_turns=3, interrupt_monitor=monitor)
+
+    result = await agent.run("Click settings")
+    assert result == "clicked"
+    assert suppressed_during_execute == [True]
+
+
+@pytest.mark.asyncio
+async def test_agent_stops_on_mouse_takeover_and_emits_message() -> None:
+    from swoop.interrupt import GlobalInterruptMonitor
+    from swoop.overlay import ScreenOverlay
+
+    events: list[AgentEvent] = []
+    monitor = GlobalInterruptMonitor(lambda _r: None, enabled=False)
+    overlay = ScreenOverlay(enabled=True, spawn=False)
+    stream_started = asyncio.Event()
+
+    class SlowModel:
+        model_name = "slow-model"
+
+        async def stream(self, messages: list[ModelMessage], *, max_tokens: int = 256):
+            stream_started.set()
+            await asyncio.Event().wait()
+            yield 'done "unreachable"\n'
+
+        async def aclose(self) -> None:
+            pass
+
+    agent = DesktopAgent(
+        FakeDriver(),
+        SlowModel(),
+        max_turns=3,
+        on_event=events.append,
+        overlay=overlay,
+        interrupt_monitor=monitor,
+    )
+
+    run_task = asyncio.create_task(agent.run("Long task"))
+    await asyncio.wait_for(stream_started.wait(), timeout=2.0)
+    # Simulate global interrupt monitor emitting mouse_takeover
+    monitor._safe_emit("mouse_takeover")
+    result = await asyncio.wait_for(run_task, timeout=2.0)
+
+    assert "Paused by user (mouse takeover)" in result
+    status_texts = [e.text for e in events if e.kind == "status"]
+    assert any("Paused by user (mouse takeover)" in t for t in status_texts)
+    # Overlay received warn caption and was cleaned up in finally
+    cmds = overlay.recorded_commands
+    assert any(c.type == "caption" and c.tone == "warn" and "mouse takeover" in (c.text or "") for c in cmds)
+    assert cmds[-2].type == "border" and cmds[-2].active is False
+    assert cmds[-1].type == "clear"
+
+
+@pytest.mark.asyncio
+async def test_agent_overlay_lifecycle_and_action_reticle() -> None:
+    from swoop.overlay import ScreenOverlay
+
+    overlay = ScreenOverlay(enabled=True, spawn=False)
+    driver = FakeDriver()
+    model = FakeModel(turns=[["click #1\n"], ['done "all good"\n']])
+    agent = DesktopAgent(driver, model, max_turns=3, overlay=overlay)
+
+    result = await agent.run("Open Settings")
+    assert result == "all good"
+
+    cmds = overlay.recorded_commands
+    # Active border set True at start
+    assert cmds[0].type == "border" and cmds[0].active is True
+    assert cmds[1].type == "caption" and cmds[1].text == "Task: Open Settings"
+    # Reticle + caption emitted for click #1 (x=100, y=100)
+    assert any(c.type == "reticle" and c.x == 100.0 and c.y == 100.0 for c in cmds)
+    assert any(c.type == "caption" and "click #1" in (c.text or "") for c in cmds)
+    # Cleaned up in finally: set_active(False) + clear()
+    assert cmds[-2].type == "border" and cmds[-2].active is False
+    assert cmds[-1].type == "clear"
+
+
+@pytest.mark.asyncio
+async def test_agent_physical_mouse_takeover_succeeds_during_wait() -> None:
+    from swoop.interrupt import GlobalInterruptMonitor, TakeoverDetector
+
+    detector = TakeoverDetector(mouse_threshold_px=28.0, suppress_grace_s=0.15)
+    monitor = GlobalInterruptMonitor(lambda _r: None, enabled=False, detector=detector)
+    takeover_triggered: list[str | None] = []
+
+    def on_exec(cmd: Command) -> None:
+        if cmd.verb == "wait":
+            # During wait, detector must NOT be suppressed so physical mouse movement triggers takeover
+            assert detector.on_mouse_move(0.0, 0.0) is None
+            reason = detector.on_mouse_move(100.0, 0.0)
+            takeover_triggered.append(reason)
+            if reason is not None:
+                monitor._safe_emit(reason)
+
+    driver = FakeDriver(on_execute=on_exec)
+    model = FakeModel(turns=[["wait 500\n", "click #1\n"], ['done "unreachable"\n']])
+    agent = DesktopAgent(driver, model, max_turns=3, interrupt_monitor=monitor)
+
+    result = await agent.run("Wait then click")
+    assert takeover_triggered == ["mouse_takeover"]
+    assert "Paused by user (mouse takeover)" in result
+    # Subsequent click in the same turn must not execute
+    assert [c.verb for c in driver.executed] == ["wait"]
+
+
+@pytest.mark.asyncio
+async def test_agent_cleanup_stops_monitor_and_overlay_even_if_ring_stop_raises() -> None:
+    from swoop.interrupt import GlobalInterruptMonitor
+    from swoop.overlay import ScreenOverlay
+
+    class FailingRing:
+        is_running = True
+
+        def latest_frame(self):
+            return None
+
+        async def wait_for_frame(self, after_seq: int = 0, timeout_s: float = 1.0):
+            return None
+
+        async def start(self, warm: bool = True) -> None:
+            pass
+
+        async def stop(self) -> None:
+            raise RuntimeError("ring stop boom")
+
+    monitor_stopped = False
+    monitor = GlobalInterruptMonitor(lambda _r: None, enabled=False)
+    orig_stop = monitor.stop
+
+    def track_stop() -> None:
+        nonlocal monitor_stopped
+        monitor_stopped = True
+        orig_stop()
+
+    monitor.stop = track_stop  # type: ignore[method-assign]
+    overlay = ScreenOverlay(enabled=True, spawn=False)
+
+    agent = DesktopAgent(
+        FakeDriver(),
+        FakeModel(turns=[['done "ok"\n']]),
+        max_turns=2,
+        stream_mode=True,
+        capture_ring=FailingRing(),  # type: ignore[arg-type]
+        overlay=overlay,
+        interrupt_monitor=monitor,
+    )
+    # Force started_ring path by starting with is_running=False
+    agent._external_ring.is_running = False  # type: ignore[union-attr]
+
+    with pytest.raises(RuntimeError, match="ring stop boom"):
+        await agent.run("Test cleanup isolation")
+
+    assert monitor_stopped is True
+    cmds = overlay.recorded_commands
+    assert cmds[-2].type == "border" and cmds[-2].active is False
+    assert cmds[-1].type == "clear"
+
+
+@pytest.mark.asyncio
+async def test_agent_click_wait_click_stops_on_physical_mouse_takeover() -> None:
+    """Regression (Blocker 3): physical mouse takeover during/after click stops before second click."""
+    from swoop.interrupt import GlobalInterruptMonitor, TakeoverDetector
+
+    detector = TakeoverDetector(mouse_threshold_px=28.0, suppress_grace_s=0.15)
+    monitor = GlobalInterruptMonitor(lambda _r: None, enabled=False, detector=detector)
+
+    def on_exec(cmd: Command) -> None:
+        if cmd.verb == "click":
+            # Physical hardware mouse motion (authoritative_provenance=True, injected=False)
+            # must NOT be dropped even while suppressed() is active for click.
+            assert (
+                detector.on_mouse_move(0.0, 0.0, injected=False, authoritative_provenance=True)
+                is None
+            )
+            reason = detector.on_mouse_move(
+                80.0, 0.0, injected=False, authoritative_provenance=True
+            )
+            assert reason == "mouse_takeover"
+            monitor._safe_emit(reason)
+
+    driver = FakeDriver(on_execute=on_exec)
+    model = FakeModel(
+        turns=[
+            ["click #1\n", "wait 200\n", "click #1\n"],
+            ['done "unreachable"\n'],
+        ]
+    )
+    agent = DesktopAgent(driver, model, max_turns=3, interrupt_monitor=monitor)
+
+    result = await agent.run("Click wait click")
+    assert "Paused by user (mouse takeover)" in result
+    # Only the first click executed; wait and second click were prevented
+    assert [c.verb for c in driver.executed] == ["click"]
+
+
+@pytest.mark.asyncio
+async def test_delayed_interrupt_callback_from_run1_does_not_stop_run2() -> None:
+    """Regression (v4 Blocker 2): delayed callback from run 1 resuming during run 2 must not stop run 2."""
+    import threading
+    from swoop.interrupt import GlobalInterruptMonitor
+
+    forwarded: list[str] = []
+    monitor = GlobalInterruptMonitor(forwarded.append, enabled=False)
+    run1_stop_entered = threading.Event()
+    allow_run1_stop = threading.Event()
+    run2_started = threading.Event()
+
+    real_stop = DesktopAgent.stop
+    delayed_thread: list[threading.Thread] = []
+
+    def intercept_stop(self: DesktopAgent, reason: str | None = None, *, run_id: int | None = None) -> bool:
+        if reason == "mouse_takeover" and run_id == 1:
+            run1_stop_entered.set()
+            allow_run1_stop.wait(timeout=3.0)
+        return real_stop(self, reason=reason, run_id=run_id)
+
+    driver = FakeDriver()
+    model1 = FakeModel(turns=[['done "run1 done"\n']])
+    agent = DesktopAgent(driver, model1, max_turns=2, interrupt_monitor=monitor)
+    agent.stop = lambda reason=None, *, run_id=None: intercept_stop(agent, reason=reason, run_id=run_id)  # type: ignore[method-assign]
+
+    # Trigger run 1's monitor callback from a background thread during run 1, paused right at stop()
+    orig_reset = monitor.reset
+
+    def trigger_during_run1() -> None:
+        orig_reset()
+        if not delayed_thread:
+            cb = monitor._on_interrupt
+            t = threading.Thread(target=lambda: cb("mouse_takeover"), daemon=True)
+            delayed_thread.append(t)
+            t.start()
+            assert run1_stop_entered.wait(timeout=2.0)
+
+    monitor.reset = trigger_during_run1  # type: ignore[method-assign]
+    res1 = await agent.run("First run")
+    assert res1 == "run1 done"
+
+    # Start run 2; release run 1's paused stop(run_id=1) while run 2 is mid-execution
+    def on_exec_run2(_cmd: Command) -> None:
+        run2_started.set()
+        allow_run1_stop.set()
+        delayed_thread[0].join(timeout=2.0)
+
+    agent.driver = FakeDriver(on_execute=on_exec_run2)
+    agent.model = FakeModel(turns=[["click #1\n", 'done "run2 done"\n']])
+    res2 = await agent.run("Second run")
+    assert run2_started.is_set()
+    assert res2 == "run2 done"
+    assert forwarded == []

@@ -4,6 +4,7 @@ import argparse
 import asyncio
 import contextlib
 import json
+import os
 import sys
 import time
 from pathlib import Path
@@ -48,8 +49,16 @@ from swoop.auth import (
     start_github_device_flow,
 )
 from swoop.driver import DesktopDriver
-from swoop.model import ModelClient, create_model_client, discover_github_oauth_token
+from swoop.interrupt import GlobalInterruptMonitor
+from swoop.model import (
+    DEFAULT_OPENAI_BASE_URL,
+    ModelClient,
+    create_model_client,
+    discover_github_oauth_token,
+)
+from swoop.overlay import ScreenOverlay
 from swoop.types import ConfirmRequest
+from swoop.voice import VoiceRecorder, VoiceUnavailableError, _import_sounddevice, transcribe_audio
 
 _UNSET: Any = object()
 _SPINNER_FRAMES = ("⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏")
@@ -71,6 +80,9 @@ def _build_help_text() -> Text:
         ("  ", ""), ("/logout", "cyan"), (" ", ""), ("[provider]", "dim"), ("  Remove saved credentials (all or one provider)\n", ""),
         ("  ", ""), ("/model", "cyan"), (" ", ""), ("[name]", "dim"), ("       Switch model or open interactive model picker\n", ""),
         ("  ", ""), ("/auto", "cyan"), (" ", ""), ("[on|off]", "dim"), ("      Toggle or set auto-approve for high-risk actions\n", ""),
+        ("  ", ""), ("/overlay", "cyan"), (" ", ""), ("[on|off]", "dim"), ("   Toggle or set transparent screen overlay\n", ""),
+        ("  ", ""), ("/takeover", "cyan"), (" ", ""), ("[on|off]", "dim"), ("  Toggle or set global mouse/Esc takeover\n", ""),
+        ("  ", ""), ("/voice", "cyan"), ("              Toggle push-to-talk voice recording\n", ""),
         ("  ", ""), ("/rerun", "cyan"), ("              Re-run the last task\n", ""),
         ("  ", ""), ("/new", "cyan"), (" ", ""), ("(/reset)", "dim"), ("       Reset multi-turn session context\n", ""),
         ("  ", ""), ("/clear", "cyan"), ("              Clear timeline display (keeps session memory)\n", ""),
@@ -81,6 +93,7 @@ def _build_help_text() -> Text:
         ("  ", ""), ("Shift+Enter / Ctrl+J", "cyan"), (" Insert newline\n", ""),
         ("  ", ""), ("↑ / ↓", "cyan"), ("               Cycle input history\n", ""),
         ("  ", ""), ("Ctrl+B", "cyan"), ("              Toggle telemetry sidebar (auto-hidden < 100 cols)\n", ""),
+        ("  ", ""), ("Ctrl+T", "cyan"), ("              Toggle push-to-talk voice recording\n", ""),
         ("  ", ""), ("Esc × 2", "cyan"), ("             Stop running agent\n", ""),
         ("  ", ""), ("Ctrl+C", "cyan"), ("              Stop running agent or quit", ""),
     )
@@ -1121,6 +1134,7 @@ class SwoopApp(App[None]):
 
     BINDINGS = [
         Binding("ctrl+b", "toggle_sidebar", "Telemetry", show=False),
+        Binding("ctrl+t", "toggle_voice", "Voice", show=False),
     ]
 
     def __init__(
@@ -1137,6 +1151,8 @@ class SwoopApp(App[None]):
         stream_mode: bool | None = None,
         capture_fps: float = 4.0,
         live: bool = False,
+        overlay_enabled: bool = True,
+        takeover_enabled: bool = True,
     ) -> None:
         super().__init__()
         self._explicit_provider = provider is not None and provider != "auto"
@@ -1182,6 +1198,19 @@ class SwoopApp(App[None]):
         self._task_outcome_text: str = ""
         self._last_task: str | None = None
         self._history: list[str] = []
+        self._overlay_enabled = bool(overlay_enabled)
+        self._takeover_enabled = bool(takeover_enabled)
+        self._overlay = ScreenOverlay(enabled=self._overlay_enabled)
+        self._interrupt_monitor = GlobalInterruptMonitor(
+            self._on_global_interrupt,
+            enabled=self._takeover_enabled,
+        )
+        self._voice_recorder: VoiceRecorder | None = None
+        self._voice_transcribing = False
+        self._voice_task: asyncio.Task[None] | None = None
+        self._voice_generation = 0
+        self._app_loop: asyncio.AbstractEventLoop | None = None
+        self._run_generation = 0
 
     @property
     def _auto_confirm(self) -> bool:
@@ -1203,12 +1232,16 @@ class SwoopApp(App[None]):
                 yield PromptComposer(id="task-input")
                 yield Button("Stop", id="stop-btn", variant="error", disabled=True)
             yield Static(
-                "Enter send · Shift+Enter newline · ↑/↓ history · Ctrl+B telemetry · /help",
+                "Enter send · Shift+Enter newline · ↑/↓ history · Ctrl+T voice · Ctrl+B telemetry · /help",
                 id="footer-hints",
                 markup=False,
             )
 
     async def on_mount(self) -> None:
+        self._app_loop = asyncio.get_running_loop()
+        if self.is_headless:
+            self._overlay._spawn = False
+            self._interrupt_monitor._enabled = False
         cfg = load_config()
         if not self._explicit_provider and cfg.provider and cfg.provider != "auto":
             self._provider = cfg.provider
@@ -1276,6 +1309,13 @@ class SwoopApp(App[None]):
                     )
                 )
 
+        if self._overlay_enabled and self._overlay.unavailable_reason:
+            self._add_system_note(
+                Text.assemble(
+                    ("Overlay unavailable: ", "dim yellow"),
+                    (self._overlay.unavailable_reason, "dim"),
+                )
+            )
         self._spinner_timer = self.set_interval(0.1, self._tick_spinner)
         self._sync_sidebar_visibility()
         self._refresh_status()
@@ -1304,6 +1344,37 @@ class SwoopApp(App[None]):
         if self._desktop_driver is not None:
             with contextlib.suppress(Exception):
                 await self._desktop_driver.close()
+        if self._voice_task is not None and not self._voice_task.done():
+            self._voice_generation += 1
+            self._voice_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await self._voice_task
+        self._voice_task = None
+        self._app_loop = None
+        if self._voice_recorder is not None and self._voice_recorder.is_recording:
+            with contextlib.suppress(Exception):
+                await asyncio.to_thread(self._voice_recorder.stop)
+        with contextlib.suppress(Exception):
+            await asyncio.to_thread(self._interrupt_monitor.stop)
+        with contextlib.suppress(Exception):
+            await asyncio.to_thread(self._overlay.stop)
+
+    def _on_global_interrupt(self, reason: str, expected_gen: int | None = None) -> None:
+        loop = self._app_loop
+        if expected_gen is None or self._closing or loop is None or loop.is_closed():
+            return
+        with contextlib.suppress(RuntimeError):
+            loop.call_soon_threadsafe(self._apply_global_interrupt_ui, expected_gen, reason)
+
+    def _apply_global_interrupt_ui(self, expected_gen: int, reason: str = "") -> None:
+        if self._closing or not self.is_mounted or expected_gen != self._run_generation:
+            return
+        if self._pending_confirm is not None and not self._pending_confirm.done():
+            self._pending_confirm.set_result(False)
+        if self._run_task is not None and not self._run_task.done():
+            self._stop_requested = True
+            self._state = "stopping"
+            self._refresh_status()
 
     def _build_agent(self, model_client: ModelClient) -> DesktopAgent:
         assert self._desktop_driver is not None
@@ -1317,6 +1388,8 @@ class SwoopApp(App[None]):
             stream_mode=self._stream_mode,
             capture_fps=self._capture_fps,
             continue_session=True,
+            overlay=self._overlay,
+            interrupt_monitor=self._interrupt_monitor,
         )
 
     def _persist_config(self) -> None:
@@ -1399,6 +1472,12 @@ class SwoopApp(App[None]):
             label = "auto:on" if self._persisted_auto_confirm else "auto:session"
             segments.append(("  |  ", ""))
             segments.append((label, "yellow"))
+        if self._voice_recorder is not None and self._voice_recorder.is_recording:
+            segments.append(("  |  ", ""))
+            segments.append(("mic:rec", "bold red"))
+        elif self._voice_transcribing:
+            segments.append(("  |  ", ""))
+            segments.append(("mic:transcribing", "yellow"))
         segments.append((f"  |  state: {self._state}", ""))
         if self._last_timing:
             segments.append(("  |  ", ""))
@@ -1429,6 +1508,138 @@ class SwoopApp(App[None]):
             return
         self._sidebar_user_open = not self._sidebar_user_open
         self._sync_sidebar_visibility()
+
+    def _resolve_voice_credentials(self) -> tuple[str, str] | None:
+        auth = load_auth()
+        for prov in ("openai", "openai-compat"):
+            cred = auth.get(prov)
+            if cred is not None and cred.api_key.strip():
+                return cred.api_key.strip(), (cred.base_url or DEFAULT_OPENAI_BASE_URL)
+        env_key = os.environ.get("OPENAI_API_KEY", "").strip()
+        if env_key:
+            env_url = os.environ.get("OPENAI_BASE_URL", "").strip() or DEFAULT_OPENAI_BASE_URL
+            return env_key, env_url
+        return None
+
+    async def _toggle_voice(self) -> None:
+        if self._voice_transcribing:
+            self._add_system_note(Text("Voice transcription already in progress.", style="dim"))
+            return
+
+        if self._voice_recorder is not None and self._voice_recorder.is_recording:
+            wav_bytes = self._voice_recorder.stop()
+            self._refresh_status()
+            creds = self._resolve_voice_credentials()
+            if creds is None:
+                self._add_system_note(
+                    Text.assemble(
+                        (
+                            "Voice transcription requires an OpenAI or OpenAI-Compat API key. Run ",
+                            "yellow",
+                        ),
+                        ("/login", "cyan"),
+                        (" to configure one.", "yellow"),
+                    )
+                )
+                return
+            api_key, base_url = creds
+            self._voice_generation += 1
+            gen = self._voice_generation
+            self._voice_transcribing = True
+            self._refresh_status()
+            self._add_system_note(Text("Transcribing voice…", style="dim"))
+            self._voice_task = asyncio.create_task(
+                self._run_voice_transcription(wav_bytes, api_key, base_url, gen),
+                name="swoop-voice-transcribe",
+            )
+            return
+
+        try:
+            _import_sounddevice()
+        except VoiceUnavailableError:
+            self._add_system_note(
+                Text("Install voice support: pip install 'swoop[voice]'", style="yellow")
+            )
+            return
+
+        if self._resolve_voice_credentials() is None:
+            self._add_system_note(
+                Text.assemble(
+                    (
+                        "Voice transcription requires an OpenAI or OpenAI-Compat API key. Run ",
+                        "yellow",
+                    ),
+                    ("/login", "cyan"),
+                    (" to configure one.", "yellow"),
+                )
+            )
+            return
+
+        recorder = self._voice_recorder or VoiceRecorder()
+        try:
+            recorder.start()
+        except VoiceUnavailableError:
+            self._add_system_note(
+                Text("Install voice support: pip install 'swoop[voice]'", style="yellow")
+            )
+            return
+        except Exception as exc:
+            self._add_system_note(
+                Text.assemble(("Voice recording failed: ", "bold red"), (str(exc), ""))
+            )
+            return
+
+        self._voice_recorder = recorder
+        self._refresh_status()
+        self._add_system_note(
+            Text(
+                "Recording voice… press Ctrl+T or run /voice again to stop and transcribe.",
+                style="cyan",
+            )
+        )
+
+    async def _run_voice_transcription(
+        self,
+        wav_bytes: bytes,
+        api_key: str,
+        base_url: str,
+        gen: int,
+    ) -> None:
+        try:
+            text = await transcribe_audio(
+                wav_bytes,
+                api_key=api_key,
+                base_url=base_url,
+            )
+        except asyncio.CancelledError:
+            return
+        except Exception as exc:
+            if not self._closing and self.is_mounted and gen == self._voice_generation:
+                self._add_system_note(
+                    Text.assemble(("Voice transcription failed: ", "bold red"), (str(exc), ""))
+                )
+            return
+        finally:
+            if gen == self._voice_generation:
+                self._voice_transcribing = False
+                self._voice_task = None
+                if not self._closing and self.is_mounted:
+                    self._refresh_status()
+
+        if self._closing or not self.is_mounted or gen != self._voice_generation:
+            return
+        self._add_system_note(Text.assemble(("Voice: ", "cyan"), (text, "")))
+        if self._agent is not None and (self._run_task is None or self._run_task.done()):
+            self._start_task(text)
+        else:
+            with contextlib.suppress(NoMatches):
+                composer = self.query_one("#task-input", PromptComposer)
+                composer.text = text
+                composer.focus()
+
+
+    async def action_toggle_voice(self) -> None:
+        await self._toggle_voice()
 
     def _scroll_timeline_end(self) -> None:
         if self._closing or not self.is_mounted:
@@ -1654,12 +1865,17 @@ class SwoopApp(App[None]):
             return
 
         self._stop_requested = False
+        self._run_generation += 1
+        run_gen = self._run_generation
+        self._interrupt_monitor._on_interrupt = (
+            lambda reason, g=run_gen: self._on_global_interrupt(reason, g)
+        )
         self._last_task = task
         self._history = append_history(task)
         self.query_one("#task-input", PromptComposer).set_history(self._history)
-        self._run_task = asyncio.create_task(self._run_agent_task(task))
+        self._run_task = asyncio.create_task(self._run_agent_task(task, run_gen))
 
-    async def _run_agent_task(self, task: str) -> None:
+    async def _run_agent_task(self, task: str, run_gen: int) -> None:
         assert self._agent is not None
         self._state = "running"
         self._task_outcome_status = None
@@ -1683,6 +1899,10 @@ class SwoopApp(App[None]):
                 self._task_outcome_text = "Stopped by user"
                 result = "Stopped by user"
             else:
+                bound_cb = lambda reason, g=run_gen: self._on_global_interrupt(reason, g)
+                self._interrupt_monitor._on_interrupt = bound_cb
+                if self._agent.interrupt_monitor is not None:
+                    self._agent.interrupt_monitor._on_interrupt = bound_cb
                 result = await self._agent.run(task)
         except asyncio.CancelledError:
             if self._closing:
@@ -1700,7 +1920,7 @@ class SwoopApp(App[None]):
                 status = self._task_outcome_status
                 text = self._task_outcome_text or result
                 if status is None:
-                    if "stopped by user" in text.lower():
+                    if "stopped by user" in text.lower() or "paused by user" in text.lower():
                         status = "STOPPED"
                     elif text.lower().startswith("error:") or "reached max_turns" in text.lower():
                         status = "ERROR"
@@ -1822,6 +2042,76 @@ class SwoopApp(App[None]):
             self._add_system_note(
                 Text.assemble(("Auto-confirm: ", ""), (state_label, "bold"))
             )
+            return
+
+        if cmd == "/overlay":
+            if not arg:
+                self._overlay_enabled = not self._overlay_enabled
+            elif arg.lower() in ("on", "true", "1", "yes"):
+                self._overlay_enabled = True
+            elif arg.lower() in ("off", "false", "0", "no"):
+                self._overlay_enabled = False
+            else:
+                self._add_system_note(
+                    Text.assemble(("Usage: ", "yellow"), ("/overlay [on|off]", ""))
+                )
+                return
+            await asyncio.to_thread(self._overlay.stop)
+            self._overlay = ScreenOverlay(
+                enabled=self._overlay_enabled,
+                spawn=not self.is_headless,
+            )
+            if self._agent is not None:
+                self._agent.overlay = self._overlay
+            if self._overlay_enabled and self._overlay.unavailable_reason:
+                self._add_system_note(
+                    Text.assemble(
+                        ("Overlay unavailable: ", "yellow"),
+                        (self._overlay.unavailable_reason, ""),
+                    )
+                )
+                return
+            state_label = "ON" if self._overlay_enabled else "OFF"
+            self._add_system_note(
+                Text.assemble(("Screen overlay: ", ""), (state_label, "bold"))
+            )
+            return
+
+        if cmd == "/takeover":
+            if not arg:
+                self._takeover_enabled = not self._takeover_enabled
+            elif arg.lower() in ("on", "true", "1", "yes"):
+                self._takeover_enabled = True
+            elif arg.lower() in ("off", "false", "0", "no"):
+                self._takeover_enabled = False
+            else:
+                self._add_system_note(
+                    Text.assemble(("Usage: ", "yellow"), ("/takeover [on|off]", ""))
+                )
+                return
+            await asyncio.to_thread(self._interrupt_monitor.stop)
+            active_gen = self._run_generation
+            cb = (
+                (lambda reason, g=active_gen: self._on_global_interrupt(reason, g))
+                if self._run_task is not None and not self._run_task.done()
+                else self._on_global_interrupt
+            )
+            self._interrupt_monitor = GlobalInterruptMonitor(
+                cb,
+                enabled=self._takeover_enabled and not self.is_headless,
+            )
+            if self._agent is not None:
+                self._agent.interrupt_monitor = self._interrupt_monitor
+            if self._takeover_enabled and self._run_task is not None and not self._run_task.done():
+                await asyncio.to_thread(self._interrupt_monitor.start)
+            state_label = "ON" if self._takeover_enabled else "OFF"
+            self._add_system_note(
+                Text.assemble(("Global takeover: ", ""), (state_label, "bold"))
+            )
+            return
+
+        if cmd == "/voice":
+            await self._toggle_voice()
             return
 
         if cmd == "/rerun":
@@ -2173,6 +2463,18 @@ def _build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Enable live WebSocket video-streaming model channel with HTTP SSE fallback.",
     )
+    parser.add_argument(
+        "--no-overlay",
+        action="store_true",
+        default=False,
+        help="Disable transparent click-through screen overlay during agent runs.",
+    )
+    parser.add_argument(
+        "--no-takeover",
+        action="store_true",
+        default=False,
+        help="Disable global mouse/Esc human takeover interrupt monitor.",
+    )
     return parser
 
 
@@ -2197,6 +2499,8 @@ def main(argv: list[str] | None = None) -> int:
         stream_mode=args.stream,
         capture_fps=args.fps,
         live=args.live,
+        overlay_enabled=not args.no_overlay,
+        takeover_enabled=not args.no_takeover,
     )
     app.run()
     return 0
