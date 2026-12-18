@@ -2,6 +2,8 @@
 
 **高速跨平台桌面 Computer Use Agent：流式 Line-DSL 边生成边执行、4 FPS 视觉稳态感知、人类优先安全护栏。**
 
+> **swoop** 是 [FSQ](https://github.com/microsoft/FSQ) 的前沿探索项目，面向超高速实时流式桌面 Computer Use 与人机协作控屏交互。
+
 [English](./README.md) | **简体中文**
 
 [![CI](https://github.com/houlianpi/swoop/actions/workflows/ci.yml/badge.svg)](https://github.com/houlianpi/swoop/actions/workflows/ci.yml)

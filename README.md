@@ -2,6 +2,8 @@
 
 **Fast, cross-platform desktop computer-use agent with streaming line-DSL, 4 FPS visual-settle perception, and Human-First safety guardrails.**
 
+> **swoop** is a frontier exploration project of [FSQ](https://github.com/microsoft/FSQ), exploring ultra-fast streaming desktop computer use and human-in-the-loop control.
+
 **English** | [简体中文](./README.zh-CN.md)
 
 [![CI](https://github.com/houlianpi/swoop/actions/workflows/ci.yml/badge.svg)](https://github.com/houlianpi/swoop/actions/workflows/ci.yml)
