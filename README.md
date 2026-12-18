@@ -26,14 +26,9 @@
 
 ---
 
-## Key Features
-
-- **Streaming Line-DSL (`LineParser`)** — Executes desktop actions line-by-line as model tokens stream in (`open`, `click`, `double`, `right_click`, `hover`, `drag`, `scroll`, `type`, `press`, `wait`, `note`, `done`), cutting time-to-first-action instead of waiting for full JSON tool-call completions.
-- **4 FPS `CaptureRing` Visual Settle & Stale-Burst Abort** — Continuously captures desktop frames in a background ring buffer, detects when the UI has visually settled, and aborts remaining queued burst actions if the screen state changes unexpectedly mid-burst.
-- **Cross-Platform macOS & Windows Automation (`cua-driver`)** — Combines native Accessibility (`AX`) on macOS and UI Automation (`UIA`) on Windows with `#N` element references and automatic coordinate fallback.
-- **Minimalist Multi-Turn TUI & 6-Clock Telemetry** — Clean single-column Textual TUI with structured Turn Timeline cards, multi-turn session memory, and a collapsible `Ctrl+B` sidebar tracking 6 per-turn latency clocks (`obs`, `net`, `inf`, `disp`, `app`, `fb`) plus active window & AX `#N` refs.
-- **Multi-Provider `/login` Auth** — Interactive TUI login modal supporting GitHub Copilot (OAuth Device Flow), OpenAI, Gemini Live, and OpenAI-Compatible endpoints, stored locally in `0600` `~/.config/swoop/auth.json`.
-- **Human-First Safety Guardrails** — Automatically pauses for explicit user approval before destructive shell commands, irreversible UI actions, or close/submit hotkeys, with instant `Esc × 2` / `Ctrl+C` stop.
+> **Built by FSQ-Lab** — `swoop` is a frontier exploration project from **FSQ-Lab**, dedicated to building the best AI testing tools and the best engineering practices for AI Computer / Browser / App Use.
+>
+> Looking for production AI testing & deterministic zero-LLM replay? Check out **[microsoft/FSQ](https://github.com/microsoft/FSQ)** ⭐
 
 ---
 
@@ -120,14 +115,6 @@ Useful flags: `--provider`, `--model`, `--base-url`, `--max-turns`, `--fps`, `--
 - [ ] **Higher-accuracy voice recognition** — Improve speech-to-text accuracy, noise robustness, and streaming low-latency voice transcription.
 - [ ] **Richer human-in-the-loop interaction** — Smoother live steering, clearer visual feedback, and more intuitive multi-turn collaboration.
 - [ ] **Deterministic trajectory export** — Export verified agent runs into replayable, zero-LLM automation scripts.
-
----
-
-## About FSQ-Lab
-
-**FSQ-Lab** is the frontier exploration lab behind [FSQ](https://github.com/microsoft/FSQ), incubating experimental projects and next-generation prototypes.
-
-Our mission is simple: **build the best AI testing tools and establish the best engineering practices for AI Computer / Browser / App Use.**
 
 ---
 

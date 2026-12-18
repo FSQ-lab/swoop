@@ -26,14 +26,9 @@
 
 ---
 
-## 核心特性
-
-- **流式 Line-DSL（`LineParser`）** — 模型 Token 流出一行即执行一行（`open`、`click`、`double`、`right_click`、`hover`、`drag`、`scroll`、`type`、`press`、`wait`、`note`、`done`），无需等待完整 JSON Tool Call 返回，大幅压缩首动作延迟（TTFA）。
-- **4 FPS `CaptureRing` 视觉稳态与突变急停** — 后台环形缓冲区持续抓帧，基于画面差分判断 UI 是否渲染稳定（Visual Settle）；若连续动作中途画面发生意外跳变，立即中止剩余过期动作队列。
-- **macOS & Windows 双端原生驱动（`cua-driver`）** — 结合 macOS 原生 Accessibility（`AX`）与 Windows UI Automation（`UIA`），优先使用 `#N` 语义控件引用定位，并自动兜底物理坐标点击。
-- **极简多轮 TUI 与 6 时钟遥测** — 单栏对话式 Textual TUI，提供结构化 Turn Timeline 卡片与多轮会话记忆；按 `Ctrl+B` 可展开侧边栏实时查看每轮 6 时钟延迟拆解（`obs`、`net`、`inf`、`disp`、`app`、`fb`）及当前窗口与控件列表。
-- **多 Provider `/login` 认证** — 内置交互式登录弹窗，支持 GitHub Copilot（OAuth Device Flow）、OpenAI、Gemini Live 及任意 OpenAI-Compatible 端点，凭证以 `0600` 权限保存在本地 `~/.config/swoop/auth.json`。
-- **人类优先安全护栏（Human-First）** — 遇到高危命令、不可逆界面操作或关闭/提交快捷键时自动暂停等待用户审批，并支持 `Esc × 2` / `Ctrl+C` 随时急停。
+> **由 FSQ-Lab 出品** — `swoop` 是 **FSQ-Lab** 的前沿探索项目。FSQ-Lab 专注于打造最好的 AI 测试工具，沉淀 AI Computer / Browser / App Use 领域最好的技术实践。
+>
+> 需要生产级 AI 测试与确定性零 LLM 回放？欢迎了解并 Star **[microsoft/FSQ](https://github.com/microsoft/FSQ)** ⭐
 
 ---
 
@@ -120,14 +115,6 @@ swoop --once "Open Calculator and compute 42 * 17" --log timings.jsonl
 - [ ] **更高精度的语音识别** — 提升语音输入识别准确率、抗噪能力与低延迟流式转写体验。
 - [ ] **更自然的用户交互体验** — 优化中途干预纠偏、实时视觉反馈与多轮人机协作流程。
 - [ ] **确定性轨迹导出** — 将已跑通的 Agent 探索轨迹一键沉淀为可复现的零 LLM 自动化脚本。
-
----
-
-## 关于 FSQ-Lab
-
-**FSQ-Lab** 汇聚了 [FSQ](https://github.com/microsoft/FSQ) 的前沿探索类项目，专注于孵化下一代实验性原型与工程突破。
-
-我们的目标很纯粹：**打造最好的 AI 测试工具，沉淀 AI Computer / Browser / App Use 领域最好的技术实践。**
 
 ---
 
