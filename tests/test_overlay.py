@@ -371,6 +371,8 @@ def test_overlay_broken_pipe_reaps_still_alive_child(tmp_path: Path) -> None:
         time.sleep(0.02)
     assert pid_file.exists()
     time.sleep(0.05)
+    proc = ov._proc
+    assert proc is not None
     child_pid = int(pid_file.read_text().strip())
 
     # Trigger broken pipe via set_active, then stop()
@@ -379,11 +381,13 @@ def test_overlay_broken_pipe_reaps_still_alive_child(tmp_path: Path) -> None:
     ov.stop()
     assert ov.is_running is False
 
-    # Verify OS process is gone (reaped)
-    import os
+    # Verify OS process is gone (reaped) on both POSIX and Windows
+    assert proc.poll() is not None
+    if sys.platform != "win32":
+        import os
 
-    with pytest.raises(ProcessLookupError):
-        os.kill(child_pid, 0)
+        with pytest.raises(ProcessLookupError):
+            os.kill(child_pid, 0)
 
 
 def test_overlay_require_ready_distinguishes_native_readiness() -> None:
@@ -440,6 +444,8 @@ def test_overlay_full_pipe_stop_does_not_deadlock_and_reaps_child(tmp_path: Path
     )
     assert ov.start() is True
     assert pid_file.exists()
+    proc = ov._proc
+    assert proc is not None
     child_pid = int(pid_file.read_text().strip())
 
     # Send 2MB caption to saturate the OS pipe buffer
@@ -452,8 +458,10 @@ def test_overlay_full_pipe_stop_does_not_deadlock_and_reaps_child(tmp_path: Path
 
     assert elapsed < 1.0
     assert ov.is_running is False
-    with pytest.raises(ProcessLookupError):
-        os.kill(child_pid, 0)
+    assert proc.poll() is not None
+    if sys.platform != "win32":
+        with pytest.raises(ProcessLookupError):
+            os.kill(child_pid, 0)
 
 
 def test_overlay_idle_exit_and_restart_does_not_leak_writer_thread() -> None:
