@@ -7,7 +7,7 @@ Contributions are welcome — from bug fixes and driver improvements to provider
 Swoop requires **Python 3.11+**.
 
 ```bash
-git clone https://github.com/houlianpi/swoop.git
+git clone https://github.com/FSQ-lab/swoop.git
 cd swoop
 python3 -m venv .venv
 source .venv/bin/activate  # On Windows: .venv\Scripts\activate

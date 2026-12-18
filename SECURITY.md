@@ -28,7 +28,7 @@ Before executing potentially destructive or irreversible actions, Swoop pauses a
 If you discover a security vulnerability in Swoop (such as a guardrail bypass, credential leak, or command injection):
 
 1. **Do not** open a public GitHub issue with exploit details.
-2. Report it privately via [GitHub Security Advisories](https://github.com/houlianpi/swoop/security/advisories/new).
+2. Report it privately via [GitHub Security Advisories](https://github.com/FSQ-lab/swoop/security/advisories/new).
 3. Include a clear description of the issue, reproduction steps, affected platform/version, and potential impact.
 
 We will acknowledge reports promptly and coordinate a fix before public disclosure.

@@ -6,7 +6,7 @@
 
 **English** | [简体中文](./README.zh-CN.md)
 
-[![CI](https://github.com/houlianpi/swoop/actions/workflows/ci.yml/badge.svg)](https://github.com/houlianpi/swoop/actions/workflows/ci.yml)
+[![CI](https://github.com/FSQ-lab/swoop/actions/workflows/ci.yml/badge.svg)](https://github.com/FSQ-lab/swoop/actions/workflows/ci.yml)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
@@ -22,7 +22,7 @@
 
 ![Swoop 1× Real-Time Split-Screen Demo](docs/demo.gif)
 
-[▶ Watch Full 1080p MP4 (1× Real-Time, 1:15)](https://github.com/houlianpi/swoop/releases/download/v0.1.0/swoop_demo_annotated.mp4)
+[▶ Watch Full 1080p MP4 (1× Real-Time, 1:15)](https://github.com/FSQ-lab/swoop/releases/download/v0.1.0/swoop_demo_annotated.mp4)
 
 ---
 
@@ -39,7 +39,7 @@
 Requires **Python 3.11+**.
 
 ```bash
-git clone https://github.com/houlianpi/swoop.git
+git clone https://github.com/FSQ-lab/swoop.git
 cd swoop
 python3 -m venv .venv
 source .venv/bin/activate  # Windows: .venv\Scripts\activate

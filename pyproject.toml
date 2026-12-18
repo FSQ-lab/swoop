@@ -53,9 +53,9 @@ macos-overlay = [
 swoop = "swoop.ui:main"
 
 [project.urls]
-Homepage = "https://github.com/houlianpi/swoop"
-Repository = "https://github.com/houlianpi/swoop"
-Issues = "https://github.com/houlianpi/swoop/issues"
+Homepage = "https://github.com/FSQ-lab/swoop"
+Repository = "https://github.com/FSQ-lab/swoop"
+Issues = "https://github.com/FSQ-lab/swoop/issues"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/swoop"]
