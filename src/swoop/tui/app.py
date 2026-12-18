@@ -497,8 +497,9 @@ class SwoopApp:
                 or self._voice_transcribing
                 or (self._voice_recorder is not None and self._voice_recorder.is_recording)
             ):
-                self._spinner_idx = (self._spinner_idx + 1) % len(_SPINNER_FRAMES)
-                self._invalidate()
+                if self._confirm_menu is None:
+                    self._spinner_idx = (self._spinner_idx + 1) % len(_SPINNER_FRAMES)
+                    self._invalidate()
                 await asyncio.sleep(0.1)
         except asyncio.CancelledError:
             pass
@@ -1453,6 +1454,11 @@ class SwoopApp:
             out.append(("class:activity.phase", f"{frame} Transcribing voice…"))
             return out
         if not self.is_running:
+            return out
+        if self._confirm_menu is not None:
+            out.append(("class:confirm.warn", "? "))
+            out.append(("class:confirm.warn", "awaiting confirmation"))
+            out.append(("class:dim", " · y/1 allow · 2 auto · n/esc deny"))
             return out
 
         elapsed = max(0.0, time.monotonic() - self._task_started_at)
